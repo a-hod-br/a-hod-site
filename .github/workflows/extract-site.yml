@@ -1,0 +1,58 @@
+name: Extract site
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract site files
+        run: |
+          python3 - <<'PY'
+          import zipfile, pathlib, shutil
+          z = pathlib.Path('a-hod-site.zip')
+          tmp = pathlib.Path('/tmp/site-extract')
+          shutil.rmtree(tmp, ignore_errors=True)
+          tmp.mkdir(parents=True)
+          with zipfile.ZipFile(z) as a:
+              for m in a.infolist():
+                  p = pathlib.PurePosixPath(m.filename)
+                  if p.is_absolute() or '..' in p.parts:
+                      raise SystemExit('Unsafe path ' + m.filename)
+                  if '__MACOSX' in p.parts or p.name == '.DS_Store':
+                      continue
+                  a.extract(m, tmp)
+          entries = [p for p in tmp.iterdir() if p.name not in ('__MACOSX', '.DS_Store')]
+          src = tmp
+          if not (tmp / 'index.html').exists():
+              dirs = [p for p in entries if p.is_dir() and (p / 'index.html').exists()]
+              if len(dirs) == 1:
+                  src = dirs[0]
+          print('Source:', src)
+          for p in sorted(src.rglob('*')):
+              print(p.relative_to(src))
+          for p in list(src.iterdir()):
+              dest = pathlib.Path(p.name)
+              if dest.exists() and dest.is_dir() and p.is_dir():
+                  shutil.copytree(p, dest, dirs_exist_ok=True)
+              elif dest.exists():
+                  if dest.is_dir():
+                      shutil.rmtree(dest)
+                  shutil.copy2(p, dest)
+              else:
+                  shutil.move(str(p), str(dest))
+          z.unlink()
+          wf = pathlib.Path('.github/workflows/extract-site.yml')
+          if wf.exists():
+              wf.unlink()
+          PY
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Extract static site files"
+          git push
